@@ -1,21 +1,25 @@
 class ZombieSkeletonFix extends ZombieSkeleton;
 
-var bool bDecapNet;
-var rotator GibRotNet;
-
 replication
 {
 	reliable if ( Role == ROLE_Authority )
-		bDecapNet, GibRotNet;
+		ClientGibsFix;
 }
 
 simulated function PlayHit(float Damage, Pawn InstigatedBy, vector HitLocation, class<DamageType> damageType, vector Momentum)
 {
-	bDecapNet = class'ZombieGibFix'.static.ServerPlayHit(self, Damage, InstigatedBy, HitLocation, damageType, Momentum, GibRotNet);
+	local byte GibFlags;
+	local rotator GibRot;
+
+	if ( Role == ROLE_Authority )
+	{
+		GibFlags = class'ZombieGibFix'.static.ServerPlayHit(self, Damage, InstigatedBy, HitLocation, damageType, Momentum, GibRot);
+		if ( GibFlags != 0 )
+			ClientGibsFix(GibFlags, GibRot);
+	}
 }
 
-simulated event PostNetReceive()
+simulated function ClientGibsFix(byte GibFlags, rotator GibRot)
 {
-	Super.PostNetReceive();
-	class'ZombieGibFix'.static.ClientGibs(self, bDecapNet, GibRotNet);
+	class'ZombieGibFix'.static.ClientGibs(self, GibFlags, GibRot);
 }

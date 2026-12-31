@@ -1,13 +1,14 @@
 //Gib helper for MonsterZombieFix.
 //Gib actors have RemoteRole=ROLE_None (XEffects/Gib.uc), so gibs spawned on the server never reach remote clients.
-//The server runs the stock gib code and replicates the decap flag and throw rotation. Clients rebuild the same gibs locally.
+//The server runs the stock gib code and sends a reliable GibFlags/rotation call to the clients, which rebuild the same gibs locally.
+//A reliable call is used instead of replicated variables, because the zombie is hidden and destroyed on the server, and the client may never see those states.
 class ZombieGibFix extends Object;
 
-//Returns True when this hit decapitated the zombie.
-static function bool ServerPlayHit(MonsterZombie Z, float Damage, Pawn InstigatedBy, vector HitLocation, class<DamageType> DamageType, vector Momentum, out rotator GibRotNet)
+//Returns GibFlags: 1 = decapitated, 2 = torso gibbed. 0 means nothing to send to clients.
+static function byte ServerPlayHit(MonsterZombie Z, float Damage, Pawn InstigatedBy, vector HitLocation, class<DamageType> DamageType, vector Momentum, out rotator GibRotNet)
 {
 	local rotator HitRot;
-	local bool bDecapNet;
+	local byte GibFlags;
 
 	if ( InstigatedBy != None )
 		HitRot = Rotator(HitLocation - (InstigatedBy.Location + InstigatedBy.EyePosition()));
@@ -24,7 +25,7 @@ static function bool ServerPlayHit(MonsterZombie Z, float Damage, Pawn Instigate
 			Z.GibCountHead--;
 			Z.HideBone('head');
 			Z.bDecapited = True;
-			bDecapNet = True;
+			GibFlags += 1;
 		}
 		else
 			Z.Health += Damage;
@@ -37,6 +38,7 @@ static function bool ServerPlayHit(MonsterZombie Z, float Damage, Pawn Instigate
 			Z.SpawnGiblet(Z.GetGibClass(EGT_Torso), Z.Location, HitRot, 1.0);
 			Z.GibCountTorso--;
 			Z.bGibbed = true;
+			GibFlags += 2;
 			while ( Z.GibCountHead-- > 0 )
 				Z.SpawnGiblet(Z.GetGibClass(EGT_Head), Z.Location + Z.CollisionHeight * vect(0,0,0.8), HitRot, 1.0);
 			while ( Z.GibCountForearm-- > 0 )
@@ -51,32 +53,32 @@ static function bool ServerPlayHit(MonsterZombie Z, float Damage, Pawn Instigate
 	else if ( Z.Health <= 0 )
 		Z.PlayDirectionalDeath(HitLocation);
 
-	return bDecapNet;
+	return GibFlags;
 }
 
-//Runs on remote clients when the replicated state changes. bGibbed and bDecapited are used as the local "already done" flags.
-static function ClientGibs(MonsterZombie Z, bool bDecapNet, rotator GibRotNet)
+//Runs on every client from the reliable call. bGibbed and bDecapited stop a repeat on the same zombie.
+static function ClientGibs(MonsterZombie Z, byte GibFlags, rotator GibRotNet)
 {
 	local int i, HeadCount;
 
 	if ( Z.Role == ROLE_Authority )
 		return;
 
-	if ( bDecapNet && !Z.bDecapited )
+	if ( (GibFlags & 1) != 0 && !Z.bDecapited )
 	{
 		Z.bDecapited = True;
 		Z.SpawnGiblet(Z.GetGibClass(EGT_Head), Z.GetBoneCoords(Z.HeadBone).Origin, GibRotNet, 1.0);
 		Z.HideBone('head');
 	}
 
-	if ( Z.bShouldGib && Z.bHidden && Z.Health <= 0 && !Z.bGibbed )
+	if ( (GibFlags & 2) != 0 && !Z.bGibbed )
 	{
 		Z.bGibbed = true;
 		Z.SpawnGiblet(Z.GetGibClass(EGT_Torso), Z.Location, GibRotNet, 1.0);
 
 		//The server removes one head gib when it decapitates, so match that here.
 		HeadCount = Z.Default.GibCountHead;
-		if ( bDecapNet )
+		if ( (GibFlags & 1) != 0 )
 			HeadCount--;
 		for ( i = 0; i < HeadCount; i++ )
 			Z.SpawnGiblet(Z.GetGibClass(EGT_Head), Z.Location + Z.CollisionHeight * vect(0,0,0.8), GibRotNet, 1.0);
