@@ -2,7 +2,10 @@
 //Gib actors have RemoteRole=ROLE_None (XEffects/Gib.uc), so gibs spawned on the server never reach remote clients.
 //The server runs the stock gib code and sends a reliable GibFlags/rotation call to the clients, which rebuild the same gibs locally.
 //A reliable call is used instead of replicated variables, because the zombie is hidden and destroyed on the server, and the client may never see those states.
-class ZombieGibFix extends Object;
+class ZombieGibFix extends Object config(MonsterZombiesFix);
+
+//Logs gib RPC sends and receives. Off by default, so it never runs in a release build.
+var config bool bDebugGibLog;
 
 //Returns GibFlags: 1 = decapitated, 2 = torso gibbed. 0 means nothing to send to clients.
 static function byte ServerPlayHit(MonsterZombie Z, float Damage, Pawn InstigatedBy, vector HitLocation, class<DamageType> DamageType, vector Momentum, out rotator GibRotNet)
@@ -53,6 +56,9 @@ static function byte ServerPlayHit(MonsterZombie Z, float Damage, Pawn Instigate
 	else if ( Z.Health <= 0 )
 		Z.PlayDirectionalDeath(HitLocation);
 
+	if ( class'ZombieGibFix'.default.bDebugGibLog && GibFlags != 0 )
+		Log("ZombieGibFix: server sends GibFlags="$GibFlags$" zombie="$Z$" health="$Z.Health);
+
 	return GibFlags;
 }
 
@@ -60,6 +66,9 @@ static function byte ServerPlayHit(MonsterZombie Z, float Damage, Pawn Instigate
 static function ClientGibs(MonsterZombie Z, byte GibFlags, rotator GibRotNet)
 {
 	local int i, HeadCount;
+
+	if ( class'ZombieGibFix'.default.bDebugGibLog )
+		Log("ZombieGibFix: ClientGibs role="$Z.Role$" zombie="$Z$" GibFlags="$GibFlags$" bDecapited="$Z.bDecapited$" bGibbed="$Z.bGibbed);
 
 	if ( Z.Role == ROLE_Authority )
 		return;
